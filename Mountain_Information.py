@@ -4,12 +4,27 @@
 # lift ticket prices, rental prices, and available lessons.
 import os
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, quote
 from flask import Blueprint, request, session, redirect, url_for, render_template_string
 import requests
 
 mountain_search = Blueprint('mountain_search', __name__)
 API_URL = os.getenv('MOUNTAIN_API_URL', 'https://mountainmanaged.azurewebsites.net/mountains/')
+
+# App logo (inline SVG so it always renders, no image file needed).
+# Used in the header, the login page, and as the browser tab icon.
+LOGO_SVG = (
+    '<svg class="logo" viewBox="0 0 48 48" width="36" height="36" role="img" aria-label="All Mountains logo" '
+    'xmlns="http://www.w3.org/2000/svg">'
+    '<rect width="48" height="48" rx="11" fill="#ffffff"/>'
+    '<circle cx="36.5" cy="13" r="4.5" fill="#d97724"/>'
+    '<path d="M19 40 L31.5 19 L44 40 Z" fill="#7fb3a3"/>'
+    '<path d="M31.5 19 L27.9 25 L30 24 L31.5 26 L33.2 24 L35.1 25 Z" fill="#ffffff"/>'
+    '<path d="M4 40 L18.5 13 L33 40 Z" fill="#2c5e4f"/>'
+    '<path d="M18.5 13 L13.6 22.1 L16.3 20.6 L18.5 23 L20.8 20.6 L23.4 22.1 Z" fill="#ffffff"/>'
+    '</svg>'
+)
+LOGO_FAVICON = 'data:image/svg+xml,' + quote(LOGO_SVG)
 
 # Comprehensive Nationwide US Ski Resort Fallback Database
 FALLBACK_MOUNTAINS = [
@@ -202,6 +217,7 @@ PAGE = '''<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>All Mountains | Mountain Directory</title>
+  <link rel="icon" href="{{ favicon }}">
   <style>
     :root {
       --pine-dark: #163028;
@@ -249,7 +265,7 @@ PAGE = '''<!doctype html>
       letter-spacing: 0.4px;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
       text-decoration: none;
       color: #ffffff;
     }
@@ -535,6 +551,42 @@ PAGE = '''<!doctype html>
       box-shadow: 0 12px 24px rgba(22, 48, 40, 0.11);
     }
 
+    /* Mountain photo banner */
+    .card-image {
+      position: relative;
+      height: 170px;
+      margin: -22px -22px 18px;
+      border-radius: 9px 9px 0 0;
+      overflow: hidden;
+      background:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 170' preserveAspectRatio='none'%3E%3Cpath d='M0 170 L90 70 L150 120 L230 40 L320 110 L400 60 L400 170 Z' fill='%237fb3a3'/%3E%3Cpath d='M0 170 L60 115 L130 150 L210 90 L300 145 L400 105 L400 170 Z' fill='%232c5e4f'/%3E%3C/svg%3E") bottom / 100% 100% no-repeat,
+        linear-gradient(180deg, #cfe3ec 0%, #eaf3f0 100%);
+    }
+
+    .card-image img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+    }
+
+    .card-image img.loaded { opacity: 1; }
+
+    .photo-credit {
+      position: absolute;
+      right: 8px;
+      bottom: 6px;
+      font-size: 0.7rem;
+      color: #ffffff;
+      background: rgba(0, 0, 0, 0.45);
+      padding: 2px 7px;
+      border-radius: 10px;
+      text-decoration: none;
+    }
+
     .card-header {
       margin-bottom: 16px;
       padding-bottom: 14px;
@@ -688,7 +740,7 @@ PAGE = '''<!doctype html>
   <header>
     <div class="nav-inner">
       <a href="{{ url_for('mountain_search.search') }}" class="brand">
-        <span>🏔️</span> All Mountains
+        {{ logo|safe }} All Mountains
       </a>
       <div class="nav-links">
         <a href="{{ url_for('logout') }}" class="nav-link">🚪 Log Out</a>
@@ -782,6 +834,12 @@ PAGE = '''<!doctype html>
               data-trails="{{ mountain.trails_num if mountain.trails_num is not none else '' }}"
             >
               <div>
+                <div class="card-image" data-image="{{ mountain.image or '' }}">
+                  {% if mountain.image %}
+                    <img src="{{ mountain.image }}" alt="{{ mountain.name }}" loading="lazy"
+                         onload="this.classList.add('loaded')" onerror="this.remove()">
+                  {% endif %}
+                </div>
                 <div class="card-header">
                   <h2>{{ mountain.name }}</h2>
                   <div class="badge-row">
@@ -893,18 +951,58 @@ PAGE = '''<!doctype html>
         return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
       }
 
-      async function geocodePlace(query) {
-        if (geocodeCache[query]) return geocodeCache[query];
-        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
-        const resp = await fetch(url);
-        if (!resp.ok) return null;
-        const data = await resp.json();
-        if (data && data.length > 0) {
-          const coords = { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
-          geocodeCache[query] = coords;
-          return coords;
+      // OpenStreetMap lookup, limited to the US so a bare number like "03824"
+      // can't match a postcode in another country.
+      async function nominatim(params) {
+        if (geocodeCache[params]) return geocodeCache[params];
+        try {
+          const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&${params}`;
+          const resp = await fetch(url);
+          if (!resp.ok) return null;
+          const data = await resp.json();
+          if (data && data.length > 0) {
+            const coords = { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+            geocodeCache[params] = coords;
+            return coords;
+          }
+        } catch (e) {
+          console.warn('Geocode failed:', e);
         }
         return null;
+      }
+
+      function geocodePlace(query) {
+        return nominatim(`q=${encodeURIComponent(query)}`);
+      }
+
+      // Turns what the user typed into coordinates.
+      // ZIP codes (12345 or 12345-6789) go to a ZIP lookup first, then a
+      // postal-code-only search as a backup. Anything else is a city/state search.
+      async function lookupUserLocation(val) {
+        const zipMatch = val.match(/^\\s*(\\d{5})(?:-\\d{4})?\\s*$/);
+        if (zipMatch) {
+          const zip = zipMatch[1];
+          try {
+            const resp = await fetch(`https://api.zippopotam.us/us/${zip}`);
+            if (resp.ok) {
+              const data = await resp.json();
+              const place = data.places && data.places[0];
+              if (place) {
+                return {
+                  lat: parseFloat(place.latitude),
+                  lon: parseFloat(place.longitude),
+                  label: `${place['place name']}, ${place['state abbreviation']} ${zip}`
+                };
+              }
+            }
+          } catch (e) {
+            console.warn('ZIP lookup failed:', e);
+          }
+          const backup = await nominatim(`postalcode=${zip}`);
+          return backup ? { ...backup, label: `ZIP ${zip}` } : null;
+        }
+        const coords = await geocodePlace(val);
+        return coords ? { ...coords, label: val } : null;
       }
 
       async function updateDistances(userLat, userLon, label) {
@@ -988,9 +1086,9 @@ PAGE = '''<!doctype html>
         const val = manualInput.value.trim();
         if (!val) return;
         statusEl.textContent = `Looking up "${val}"...`;
-        const coords = await geocodePlace(val);
+        const coords = await lookupUserLocation(val);
         if (coords) {
-          updateDistances(coords.lat, coords.lon, val);
+          updateDistances(coords.lat, coords.lon, coords.label);
         } else {
           statusEl.textContent = `Could not locate "${val}". Try entering "City, State" or a ZIP code.`;
         }
@@ -1006,6 +1104,51 @@ PAGE = '''<!doctype html>
       if (sortSelect) {
         sortSelect.addEventListener('change', (e) => sortCards(e.target.value));
       }
+
+      // Mountain photos: pull the main photo from each mountain's Wikipedia page.
+      // Skips logos, maps and drawings. If nothing good is found, the card keeps
+      // the default mountain illustration.
+      async function findMountainPhoto(name) {
+        const url = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*'
+          + '&generator=search&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=640'
+          + '&gsrsearch=' + encodeURIComponent(name + ' ski');
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok) return null;
+          const data = await resp.json();
+          const pages = Object.values((data.query && data.query.pages) || {})
+            .sort((a, b) => a.index - b.index);
+          for (const page of pages) {
+            const src = page.thumbnail && page.thumbnail.source;
+            if (src && !/\\.svg|logo|map|locator|location/i.test(src)) {
+              return { src, title: page.title };
+            }
+          }
+        } catch (e) {
+          console.warn('Photo lookup failed for', name, e);
+        }
+        return null;
+      }
+
+      grid.querySelectorAll('.mountain-card').forEach(async (card) => {
+        const box = card.querySelector('.card-image');
+        if (!box || box.dataset.image) return;  // already has a photo from the data
+        const photo = await findMountainPhoto(card.dataset.name);
+        if (!photo) return;
+        const img = document.createElement('img');
+        img.alt = card.dataset.name;
+        img.onload = () => img.classList.add('loaded');
+        img.onerror = () => img.remove();
+        img.src = photo.src;
+        box.appendChild(img);
+        const credit = document.createElement('a');
+        credit.className = 'photo-credit';
+        credit.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(photo.title.replace(/ /g, '_'));
+        credit.target = '_blank';
+        credit.rel = 'noopener noreferrer';
+        credit.textContent = 'Photo: Wikipedia';
+        box.appendChild(credit);
+      });
     })();
   </script>
 
@@ -1095,6 +1238,7 @@ def normalize(item):
         'rentals': display(pick(item, 'rental_prices', 'rentalPrices', 'equipment_rentals', 'equipmentRentals', 'rentals', 'rental_price')),
         'lessons': display(pick(item, 'available_lessons', 'availableLessons', 'lessons', 'ski_lessons', 'lessonAvailability')),
         'map_url': safe_url(pick(item, 'trail_map_url', 'trailMapUrl', 'trail_map', 'trailMap', 'map_url')),
+        'image': safe_url(pick(item, 'image_url', 'imageUrl', 'image', 'photo_url', 'photo')),
         'trails_num': first_number(trails),
         'price_num': first_number(pick(item, 'lift_ticket_prices', 'liftTicketPrices', 'lift_ticket_price', 'liftTicketPrice', 'ticket_prices', 'ticketPrice', 'prices')),
     }
@@ -1152,4 +1296,5 @@ def search():
     mountains.sort(key=lambda m: m['name'].casefold())
     return render_template_string(PAGE, mountains=mountains, query=query, error=None,
                                   levels=list(LEVEL_THRESHOLDS), difficulty=difficulty,
-                                  min_trails=min_trails, max_price=max_price)
+                                  min_trails=min_trails, max_price=max_price,
+                                  logo=LOGO_SVG, favicon=LOGO_FAVICON)

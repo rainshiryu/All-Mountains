@@ -1,6 +1,7 @@
 # Login.py
 from flask import Flask, request, session, redirect, url_for, render_template_string
-from Mountain_Information import mountain_search
+from Mountain_Information import mountain_search, LOGO_SVG, LOGO_FAVICON
+from user_db import init_db, authenticate_or_register
 
 app = Flask(__name__)
 app.secret_key = "all-mountains-secret-key"
@@ -8,8 +9,8 @@ app.secret_key = "all-mountains-secret-key"
 # Register the Mountain Information blueprint
 app.register_blueprint(mountain_search)
 
-# In-memory user database
-user_database = {}
+# Saved user accounts (SQLite file: all_mountains_users.db)
+init_db()
 
 LOGIN_PAGE = '''<!doctype html>
 <html lang="en">
@@ -17,6 +18,7 @@ LOGIN_PAGE = '''<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>All Mountains | Log In</title>
+  <link rel="icon" href="{{ favicon }}">
   <style>
     :root {
       --pine-dark: #163028;
@@ -54,6 +56,15 @@ LOGIN_PAGE = '''<!doctype html>
       margin: 0 0 8px;
       color: var(--pine-dark);
       font-size: 1.6rem;
+    }
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-title .logo {
+      border: 1px solid var(--border-subtle);
+      border-radius: 11px;
     }
     .auth-card p {
       margin: 0 0 24px;
@@ -113,7 +124,7 @@ LOGIN_PAGE = '''<!doctype html>
 </head>
 <body>
   <div class="auth-card">
-    <h2>🏔️ All Mountains</h2>
+    <h2 class="brand-title">{{ logo|safe }} All Mountains</h2>
     <p>Sign in to access mountain directories and live conditions.</p>
     
     {% if error %}
@@ -143,18 +154,14 @@ def login():
         password = request.form.get('password', '').strip()
 
         if username and password:
-            if username not in user_database:
-                user_database[username] = {"password": password, "profile": {}}
-            
-            if user_database[username]["password"] == password:
+            ok, error = authenticate_or_register(username, password)
+            if ok:
                 session['user_id'] = username
                 return redirect(url_for('mountain_search.search'))
-            else:
-                error = "Incorrect password. Please try again."
         else:
             error = "Please enter both a username and password."
 
-    return render_template_string(LOGIN_PAGE, error=error)
+    return render_template_string(LOGIN_PAGE, error=error, logo=LOGO_SVG, favicon=LOGO_FAVICON)
 
 @app.route('/logout')
 def logout():
