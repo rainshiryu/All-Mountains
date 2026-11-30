@@ -1108,7 +1108,64 @@ PAGE = '''<!doctype html>
       // Mountain photos: pull the main photo from each mountain's Wikipedia page.
       // Skips logos, maps and drawings. If nothing good is found, the card keeps
       // the default mountain illustration.
+      // Mountains where the automatic search picked the wrong photo.
+      // Value can be an exact Wikipedia page title, or a direct image link (starting with http).
+      const PHOTO_OVERRIDES = {
+        'Pats Peak': 'Pats Peak',
+        'Snowbird': 'Snowbird, Utah',
+        'Bretton Woods': 'Bretton Woods Mountain Resort'
+      };
+
+      const BAD_PHOTO = /\\.svg|logo|map|locator|location/i;
+
+      // Main photo from one exact Wikipedia page.
+      async function photoFromPage(title) {
+        const url = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1'
+          + '&prop=pageimages&piprop=thumbnail&pithumbsize=640&titles=' + encodeURIComponent(title);
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok) return null;
+          const data = await resp.json();
+          const page = Object.values((data.query && data.query.pages) || {})[0];
+          const src = page && page.thumbnail && page.thumbnail.source;
+          if (src && !BAD_PHOTO.test(src)) {
+            return { src, link: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(page.title.replace(/ /g, '_')) };
+          }
+        } catch (e) {
+          console.warn('Page photo lookup failed for', title, e);
+        }
+        return null;
+      }
+
+      // Backup: search Wikimedia Commons photos when the Wikipedia page has none.
+      async function photoFromCommons(name) {
+        const url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*'
+          + '&generator=search&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url&iiurlwidth=640'
+          + '&gsrsearch=' + encodeURIComponent(name + ' ski');
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok) return null;
+          const data = await resp.json();
+          const pages = Object.values((data.query && data.query.pages) || {})
+            .sort((a, b) => a.index - b.index);
+          for (const page of pages) {
+            const info = page.imageinfo && page.imageinfo[0];
+            if (info && /\\.jpe?g$/i.test(page.title) && !BAD_PHOTO.test(page.title)) {
+              return { src: info.thumburl || info.url, link: info.descriptionurl };
+            }
+          }
+        } catch (e) {
+          console.warn('Commons photo lookup failed for', name, e);
+        }
+        return null;
+      }
+
       async function findMountainPhoto(name) {
+        const override = PHOTO_OVERRIDES[name];
+        if (override) {
+          if (/^https?:/.test(override)) return { src: override, link: override };
+          return await photoFromPage(override) || await photoFromCommons(name);
+        }
         const url = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*'
           + '&generator=search&gsrlimit=5&prop=pageimages&piprop=thumbnail&pithumbsize=640'
           + '&gsrsearch=' + encodeURIComponent(name + ' ski');
@@ -1120,8 +1177,8 @@ PAGE = '''<!doctype html>
             .sort((a, b) => a.index - b.index);
           for (const page of pages) {
             const src = page.thumbnail && page.thumbnail.source;
-            if (src && !/\\.svg|logo|map|locator|location/i.test(src)) {
-              return { src, title: page.title };
+            if (src && !BAD_PHOTO.test(src)) {
+              return { src, link: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(page.title.replace(/ /g, '_')) };
             }
           }
         } catch (e) {
@@ -1143,10 +1200,10 @@ PAGE = '''<!doctype html>
         box.appendChild(img);
         const credit = document.createElement('a');
         credit.className = 'photo-credit';
-        credit.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(photo.title.replace(/ /g, '_'));
+        credit.href = photo.link;
         credit.target = '_blank';
         credit.rel = 'noopener noreferrer';
-        credit.textContent = 'Photo: Wikipedia';
+        credit.textContent = photo.link.includes('commons.') ? 'Photo: Wikimedia' : 'Photo: Wikipedia';
         box.appendChild(credit);
       });
     })();
