@@ -1109,9 +1109,10 @@ PAGE = '''<!doctype html>
       // Skips logos, maps and drawings. If nothing good is found, the card keeps
       // the default mountain illustration.
       // Mountains where the automatic search picked the wrong photo.
-      // Value can be an exact Wikipedia page title, or a direct image link (starting with http).
+      // Value can be an exact Wikipedia page title, a direct image link (starting with http),
+      // or a photo saved in the static folder (starting with /static/).
       const PHOTO_OVERRIDES = {
-        'Pats Peak': 'Pats Peak',
+        'Pats Peak': '/static/pats_peak.jpg',
         'Snowbird': 'Snowbird, Utah',
         'Bretton Woods': 'Bretton Woods Mountain Resort'
       };
@@ -1163,7 +1164,7 @@ PAGE = '''<!doctype html>
       async function findMountainPhoto(name) {
         const override = PHOTO_OVERRIDES[name];
         if (override) {
-          if (/^https?:/.test(override)) return { src: override, link: override };
+          if (override.startsWith('http') || override.startsWith('/static/')) return { src: override, link: null };
           return await photoFromPage(override) || await photoFromCommons(name);
         }
         const url = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*'
@@ -1198,6 +1199,7 @@ PAGE = '''<!doctype html>
         img.onerror = () => img.remove();
         img.src = photo.src;
         box.appendChild(img);
+        if (!photo.link) return;  // our own photo, no credit tag needed
         const credit = document.createElement('a');
         credit.className = 'photo-credit';
         credit.href = photo.link;
