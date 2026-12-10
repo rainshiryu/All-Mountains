@@ -211,6 +211,37 @@ FALLBACK_MOUNTAINS = [
     }
 ]
 
+# Terrain park info for each mountain: (park size, what's in the park).
+# Kept separate so it also works when mountain data comes from the Azure API.
+# Size is None, Small, Medium or Large.
+TERRAIN_PARKS = {
+    "Gunstock Mountain Resort": ("Medium", "Jumps, rails, boxes"),
+    "Loon Mountain Resort": ("Large", "Multiple parks, jumps, rails, boxes, beginner park"),
+    "Bretton Woods": ("Medium", "Jumps, rails, boxes"),
+    "Cannon Mountain": ("Small", "Small jumps and rails"),
+    "Waterville Valley Resort": ("Large", "Multiple parks, jumps, rails, boxes"),
+    "Pats Peak": ("Small", "Jumps, rails, boxes"),
+    "Vail Ski Resort": ("Medium", "Jumps, rails, boxes, beginner park"),
+    "Breckenridge Ski Resort": ("Large", "Multiple parks, superpipe, jumps, rails"),
+    "Aspen Snowmass": ("Large", "Multiple parks, superpipe, jumps, rails"),
+    "Telluride Ski Resort": ("Medium", "Jumps, rails, boxes"),
+    "Park City Mountain": ("Large", "Multiple parks, superpipe, jumps, rails"),
+    "Alta Ski Area": ("None", "No terrain park"),
+    "Snowbird": ("Small", "Woodward park with small to mid jumps and rails"),
+    "Mammoth Mountain": ("Large", "Multiple parks, superpipe, jumps, rails"),
+    "Palisades Tahoe": ("Large", "Multiple parks, jumps, rails, boxes"),
+    "Killington Resort": ("Large", "Woodward parks, jumps, rails, boxes"),
+    "Stowe Mountain Resort": ("Medium", "Jumps, rails, boxes"),
+    "Jackson Hole Mountain Resort": ("Medium", "Jumps, rails, boxes"),
+    "Big Sky Resort": ("Medium", "Jumps, rails, boxes"),
+    "Sunday River": ("Large", "Multiple parks, jumps, rails, boxes"),
+    "Whiteface Mountain": ("Small", "Jumps, rails, boxes"),
+}
+
+# Terrain park filter options and the smallest park size each one allows.
+PARK_SIZES = {'None': 0, 'Small': 1, 'Medium': 2, 'Large': 3}
+PARK_FILTERS = {'any': ('Has a terrain park', 1), 'medium': ('Medium or bigger', 2), 'large': ('Large parks only', 3)}
+
 PAGE = '''<!doctype html>
 <html lang="en">
 <head>
@@ -760,7 +791,7 @@ PAGE = '''<!doctype html>
           value="{{ query }}"
         >
         <button type="submit" class="btn btn-primary">Search Resorts</button>
-        {% if query or difficulty or min_trails or max_price %}
+        {% if query or difficulty or min_trails or max_price or park %}
           <a href="{{ url_for('mountain_search.search') }}" class="btn btn-clear">Clear</a>
         {% endif %}
 
@@ -779,6 +810,14 @@ PAGE = '''<!doctype html>
           </label>
           <label>Max Lift Ticket ($)
             <input type="number" name="max_price" min="0" step="1" placeholder="e.g. 150" value="{{ max_price }}">
+          </label>
+          <label>Terrain Park
+            <select name="park">
+              <option value="">Any</option>
+              {% for key, opt in park_filters.items() %}
+                <option value="{{ key }}" {% if park == key %}selected{% endif %}>{{ opt[0] }}</option>
+              {% endfor %}
+            </select>
           </label>
         </div>
       </form>
@@ -879,6 +918,11 @@ PAGE = '''<!doctype html>
                   <div class="spec-item">
                     <span class="spec-label">⛰️ Difficulty</span>
                     <span class="spec-value">{{ mountain.difficulty }}</span>
+                  </div>
+
+                  <div class="spec-item full-width">
+                    <span class="spec-label">🏂 Terrain Park</span>
+                    <span class="spec-value">{% if mountain.park_size == 'None' %}{{ mountain.park_features }}{% else %}{{ mountain.park_size }} • {{ mountain.park_features }}{% endif %}</span>
                   </div>
 
                   <div class="spec-item full-width">
@@ -1280,9 +1324,14 @@ def normalize(item):
     trails = pick(item, 'num_trails', 'trail_count', 'number_of_trails', 'numberOfTrails', 'trailCount', 'trails')
     if isinstance(trails, list):
         trails = len(trails)
+
+    name = str(pick(item, 'name', 'mountain_name', 'mountainName') or 'Unnamed mountain')
+    park_size, park_features = TERRAIN_PARKS.get(name, ('Not available', 'Not available'))
+    park_size = str(pick(item, 'terrain_park_size', 'terrainParkSize') or park_size)
+    park_features = display(pick(item, 'terrain_park', 'terrainPark', 'terrain_park_features') or park_features)
         
     return {
-        'name': str(pick(item, 'name', 'mountain_name', 'mountainName') or 'Unnamed mountain'),
+        'name': name,
         'location': location,
         'city': city.casefold(),
         'state': state.casefold(),
@@ -1298,6 +1347,8 @@ def normalize(item):
         'lessons': display(pick(item, 'available_lessons', 'availableLessons', 'lessons', 'ski_lessons', 'lessonAvailability')),
         'map_url': safe_url(pick(item, 'trail_map_url', 'trailMapUrl', 'trail_map', 'trailMap', 'map_url')),
         'image': safe_url(pick(item, 'image_url', 'imageUrl', 'image', 'photo_url', 'photo')),
+        'park_size': park_size,
+        'park_features': park_features,
         'trails_num': first_number(trails),
         'price_num': first_number(pick(item, 'lift_ticket_prices', 'liftTicketPrices', 'lift_ticket_price', 'liftTicketPrice', 'ticket_prices', 'ticketPrice', 'prices')),
     }
@@ -1311,6 +1362,9 @@ def search():
     difficulty = request.args.get('difficulty', '').strip()
     min_trails = request.args.get('min_trails', '').strip()
     max_price = request.args.get('max_price', '').strip()
+    park = request.args.get('park', '').strip()
+    if park not in PARK_FILTERS:
+        park = ''
     if difficulty not in LEVEL_THRESHOLDS:
         difficulty = ''
     data = []
@@ -1335,7 +1389,7 @@ def search():
         q_lower = query.casefold()
         filtered = []
         for m in mountains:
-            searchable_text = f"{m['name']} {m['location']} {m['city']} {m['state']} {m['country']}".casefold()
+            searchable_text = f"{m['name']} {m['location']} {m['city']} {m['state']} {m['country']} {m['park_features']}".casefold()
             if all(word in searchable_text for word in q_lower.split()):
                 filtered.append(m)
         mountains = filtered
@@ -1352,8 +1406,13 @@ def search():
     if max_price_num is not None:
         mountains = [m for m in mountains if m['price_num'] is not None and m['price_num'] <= max_price_num]
 
+    if park:
+        min_size = PARK_FILTERS[park][1]
+        mountains = [m for m in mountains if PARK_SIZES.get(m['park_size'], 0) >= min_size]
+
     mountains.sort(key=lambda m: m['name'].casefold())
     return render_template_string(PAGE, mountains=mountains, query=query, error=None,
                                   levels=list(LEVEL_THRESHOLDS), difficulty=difficulty,
                                   min_trails=min_trails, max_price=max_price,
+                                  park=park, park_filters=PARK_FILTERS,
                                   logo=LOGO_SVG, favicon=LOGO_FAVICON)
