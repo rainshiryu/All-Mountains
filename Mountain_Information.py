@@ -501,7 +501,7 @@ PAGE = '''<!doctype html>
     main {
       max-width: 1180px;
       margin: 32px auto 64px;
-      padding: 0 20px;
+      padding: 0 20px 70px;
     }
 
     .results-meta {
@@ -752,6 +752,49 @@ PAGE = '''<!doctype html>
       background: #dfe7e4;
     }
 
+    /* Compare checkbox + bottom compare bar */
+    .card-footer { flex-wrap: wrap; }
+
+    .compare-toggle {
+      flex: 1 1 100%;
+      justify-content: center;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #edf2f0;
+      color: var(--pine-dark);
+      padding: 11px 12px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .compare-toggle input { accent-color: var(--sunset-accent); width: 16px; height: 16px; margin: 0; }
+    .compare-toggle.disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .compare-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      background: var(--pine-dark);
+      color: #ffffff;
+      padding: 12px 14px 12px 20px;
+      border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+      display: none;
+      align-items: center;
+      gap: 14px;
+      z-index: 50;
+      font-weight: 600;
+    }
+
+    .compare-bar.show { display: flex; }
+    .compare-bar .btn[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+    .compare-bar .btn-clear { padding: 9px 14px; }
+
     .btn-map-disabled {
       flex: 1;
       background: #edf2f0;
@@ -949,9 +992,18 @@ PAGE = '''<!doctype html>
                 >
                   🚗 Directions
                 </a>
+                <label class="compare-toggle" title="Pick 2 or 3 mountains to compare">
+                  <input type="checkbox" class="compare-check" value="{{ mountain.name }}"> Compare
+                </label>
               </div>
             </article>
           {% endfor %}
+        </div>
+
+        <div class="compare-bar" id="compare-bar">
+          <span id="compare-count">0 selected</span>
+          <a href="#" class="btn btn-primary" id="compare-go" aria-disabled="true">Compare Side by Side</a>
+          <button type="button" class="btn btn-clear" id="compare-clear">Clear</button>
         </div>
       {% else %}
         <div class="empty-state">
@@ -1255,6 +1307,189 @@ PAGE = '''<!doctype html>
     })();
   </script>
 
+  <script>
+    // Side-by-side compare: pick 2 or 3 mountains, then open the compare page.
+    (function () {
+      const MAX = 3;
+      const checks = Array.from(document.querySelectorAll('.compare-check'));
+      const bar = document.getElementById('compare-bar');
+      if (!checks.length || !bar) return;
+      const countEl = document.getElementById('compare-count');
+      const goBtn = document.getElementById('compare-go');
+      const base = "{{ url_for('mountain_search.compare') }}";
+
+      function update() {
+        const picked = checks.filter(c => c.checked).map(c => c.value);
+        bar.classList.toggle('show', picked.length > 0);
+        countEl.textContent = picked.length + ' of ' + MAX + ' selected';
+        const ready = picked.length >= 2;
+        goBtn.setAttribute('aria-disabled', ready ? 'false' : 'true');
+        goBtn.href = ready ? base + '?' + picked.map(n => 'm=' + encodeURIComponent(n)).join('&') : '#';
+        checks.forEach(c => {
+          const full = !c.checked && picked.length >= MAX;
+          c.disabled = full;
+          c.parentElement.classList.toggle('disabled', full);
+        });
+      }
+
+      checks.forEach(c => { c.checked = false; c.addEventListener('change', update); });
+      document.getElementById('compare-clear').addEventListener('click', () => {
+        checks.forEach(c => { c.checked = false; });
+        update();
+      });
+      update();
+    })();
+  </script>
+
+</body>
+</html>'''
+
+COMPARE_PAGE = '''<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>All Mountains | Compare</title>
+  <link rel="icon" href="{{ favicon }}">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f3f6f5;
+      color: #1d2b27;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.5;
+    }
+    header {
+      background: #163028;
+      padding: 16px 24px;
+      border-bottom: 4px solid #d97724;
+    }
+    .nav-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .brand, .nav-link { color: #ffffff; text-decoration: none; font-weight: 700; }
+    .brand { font-size: 1.25rem; display: flex; align-items: center; gap: 10px; }
+    .nav-link { color: #d3e3de; font-size: 0.9rem; }
+    .nav-link:hover { color: #ffffff; text-decoration: underline; }
+    main { max-width: 1180px; margin: 32px auto 64px; padding: 0 20px; }
+    h1 { margin: 0 0 6px; color: #163028; }
+    .sub { margin: 0 0 22px; color: #5a6e67; }
+    .back {
+      display: inline-block;
+      margin-bottom: 18px;
+      color: #2c5e4f;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .back:hover { text-decoration: underline; }
+    .table-wrap {
+      overflow-x: auto;
+      background: #ffffff;
+      border: 1px solid #d5e0dc;
+      border-radius: 14px;
+      box-shadow: 0 4px 12px rgba(22, 48, 40, 0.05);
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 640px; }
+    th, td { padding: 13px 16px; text-align: left; vertical-align: top; border-bottom: 1px solid #eef3f1; }
+    thead th {
+      background: #2c5e4f;
+      color: #ffffff;
+      font-size: 1.05rem;
+      border-bottom: none;
+    }
+    thead th small { display: block; font-weight: 500; color: #d3e3de; font-size: 0.82rem; }
+    tbody th {
+      width: 170px;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #5a6e67;
+      background: #f8fbfa;
+    }
+    tbody tr:last-child th, tbody tr:last-child td { border-bottom: none; }
+    td { font-weight: 600; font-size: 0.93rem; }
+    td.best { background: #fdf0e4; }
+    .best-tag {
+      display: inline-block;
+      margin-left: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: #9c4b0c;
+      background: #ffffff;
+      border: 1px solid #f5d3b3;
+      padding: 1px 8px;
+      border-radius: 10px;
+    }
+    td a { color: #2c5e4f; }
+    .note { margin-top: 14px; font-size: 0.85rem; color: #5a6e67; }
+    .empty {
+      background: #ffffff;
+      border: 1px dashed #d5e0dc;
+      border-radius: 14px;
+      padding: 40px 20px;
+      text-align: center;
+      color: #5a6e67;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav-inner">
+      <a href="{{ url_for('mountain_search.search') }}" class="brand">{{ logo|safe }} All Mountains</a>
+      <a href="{{ url_for('logout') }}" class="nav-link">🚪 Log Out</a>
+    </div>
+  </header>
+
+  <main>
+    <a href="javascript:history.back()" class="back">← Back to results</a>
+    {% if mountains|length < 2 %}
+      <div class="empty">
+        <h3>Pick at least 2 mountains to compare</h3>
+        <p>Go back to the search page and check "Compare" on 2 or 3 mountains.</p>
+      </div>
+    {% else %}
+      <h1>Side-by-Side Comparison</h1>
+      <p class="sub">Comparing {{ mountains|length }} mountains. Highlighted boxes show the best pick for that row.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th></th>
+              {% for m in mountains %}
+                <th>{{ m.name }}<small>📍 {{ m.location }}</small></th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for label, key, best_key in rows %}
+              <tr>
+                <th scope="row">{{ label }}</th>
+                {% for m in mountains %}
+                  {% set is_best = best_key and best[best_key] and m.name in best[best_key] %}
+                  <td class="{{ 'best' if is_best else '' }}">
+                    {% if key == 'map_url' %}
+                      {% if m.map_url %}<a href="{{ m.map_url }}" target="_blank" rel="noopener noreferrer">View trail map ↗</a>{% else %}Not available{% endif %}
+                    {% elif key == 'park' %}
+                      {% if m.park_size == 'None' %}{{ m.park_features }}{% else %}{{ m.park_size }} • {{ m.park_features }}{% endif %}
+                    {% else %}
+                      {{ m[key] }}
+                    {% endif %}
+                    {% if is_best %}<span class="best-tag">{{ best_labels[best_key] }}</span>{% endif %}
+                  </td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Beginner, intermediate and advanced use each mountain's share of trails at that level.</p>
+    {% endif %}
+  </main>
 </body>
 </html>'''
 
@@ -1354,21 +1589,9 @@ def normalize(item):
     }
 
 
-@mountain_search.get('/search/')
-def search():
-    if not session.get('user_id'):
-        return redirect(url_for('login'))
-    query = request.args.get('q', '').strip()
-    difficulty = request.args.get('difficulty', '').strip()
-    min_trails = request.args.get('min_trails', '').strip()
-    max_price = request.args.get('max_price', '').strip()
-    park = request.args.get('park', '').strip()
-    if park not in PARK_FILTERS:
-        park = ''
-    if difficulty not in LEVEL_THRESHOLDS:
-        difficulty = ''
+def load_mountains():
+    """Get mountains from the Azure API, or use the built-in list if it's down."""
     data = []
-    
     try:
         response = requests.get(API_URL, timeout=6)
         response.raise_for_status()
@@ -1383,7 +1606,23 @@ def search():
     if not data or not isinstance(data, list):
         data = FALLBACK_MOUNTAINS
 
-    mountains = [normalize(item) for item in data if isinstance(item, dict)]
+    return [normalize(item) for item in data if isinstance(item, dict)]
+
+
+@mountain_search.get('/search/')
+def search():
+    if not session.get('user_id'):
+        return redirect(url_for('login'))
+    query = request.args.get('q', '').strip()
+    difficulty = request.args.get('difficulty', '').strip()
+    min_trails = request.args.get('min_trails', '').strip()
+    max_price = request.args.get('max_price', '').strip()
+    park = request.args.get('park', '').strip()
+    if park not in PARK_FILTERS:
+        park = ''
+    if difficulty not in LEVEL_THRESHOLDS:
+        difficulty = ''
+    mountains = load_mountains()
 
     if query:
         q_lower = query.casefold()
@@ -1416,3 +1655,52 @@ def search():
                                   min_trails=min_trails, max_price=max_price,
                                   park=park, park_filters=PARK_FILTERS,
                                   logo=LOGO_SVG, favicon=LOGO_FAVICON)
+
+@mountain_search.get('/search/compare/')
+def compare():
+    if not session.get('user_id'):
+        return redirect(url_for('login'))
+    picked = request.args.getlist('m')[:3]
+    by_name = {m['name']: m for m in load_mountains()}
+    mountains = [by_name[name] for name in dict.fromkeys(picked) if name in by_name]
+
+    # Split difficulty into one row per level so it's easy to compare
+    for m in mountains:
+        for level in LEVEL_THRESHOLDS:
+            pct = level_percent(m['difficulty'], level)
+            m[level.lower()] = f'{pct}%' if pct is not None else 'Not available'
+
+    def winners(values):
+        # Names with the top value, only if there's a real difference to point out
+        values = {name: v for name, v in values.items() if v is not None}
+        if len(values) < 2 or len(set(values.values())) == 1:
+            return []
+        top = max(values.values())
+        return [name for name, v in values.items() if v == top]
+
+    best = {
+        'price': winners({m['name']: -m['price_num'] if m['price_num'] is not None else None for m in mountains}),
+        'trails': winners({m['name']: m['trails_num'] for m in mountains}),
+        'park': winners({m['name']: PARK_SIZES.get(m['park_size']) for m in mountains}),
+    }
+    for level in LEVEL_THRESHOLDS:
+        best[level.lower()] = winners({m['name']: level_percent(m['difficulty'], level) for m in mountains})
+
+    best_labels = {'price': 'Cheapest', 'trails': 'Most trails', 'park': 'Biggest park',
+                   'beginner': 'Most beginner', 'intermediate': 'Most intermediate', 'advanced': 'Most advanced'}
+
+    rows = [
+        ('🎟️ Lift Tickets', 'prices', 'price'),
+        ('🏔️ Trails', 'trails', 'trails'),
+        ('🟢 Beginner Trails', 'beginner', 'beginner'),
+        ('🔵 Intermediate Trails', 'intermediate', 'intermediate'),
+        ('⚫ Advanced Trails', 'advanced', 'advanced'),
+        ('🏂 Terrain Park', 'park', 'park'),
+        ('🎿 Rental Prices', 'rentals', None),
+        ('🧑‍🏫 Lessons', 'lessons', None),
+        ('🌤️ Current Weather', 'weather', None),
+        ('🕒 Hours', 'hours', None),
+        ('🗺️ Trail Map', 'map_url', None),
+    ]
+    return render_template_string(COMPARE_PAGE, mountains=mountains, rows=rows, best=best,
+                                  best_labels=best_labels, logo=LOGO_SVG, favicon=LOGO_FAVICON)
