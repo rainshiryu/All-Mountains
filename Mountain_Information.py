@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit, quote
 from flask import Blueprint, request, session, redirect, url_for, render_template_string
 import requests
+from user_db import get_user_profile, update_user_profile
 
 mountain_search = Blueprint('mountain_search', __name__)
 API_URL = os.getenv('MOUNTAIN_API_URL', 'https://mountainmanaged.azurewebsites.net/mountains/')
@@ -624,6 +625,34 @@ PAGE = '''<!doctype html>
       border-bottom: 1px solid #eef3f1;
     }
 
+    .card-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .fav-form { margin: 0; }
+
+    .fav-btn {
+      background: #f8fbfa;
+      border: 1px solid var(--border-subtle);
+      border-radius: 50%;
+      width: 38px;
+      height: 38px;
+      flex-shrink: 0;
+      font-size: 1.2rem;
+      line-height: 1;
+      color: #9aaba5;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+
+    .fav-btn:hover { background: #fdf0e4; transform: scale(1.08); }
+    .fav-btn.on { color: var(--sunset-accent); background: #fdf0e4; border-color: #f5d3b3; }
+
+    .nav-link.active { color: #ffffff; text-decoration: underline; }
+
     .card-header h2 {
       margin: 0 0 8px;
       font-size: 1.32rem;
@@ -817,6 +846,7 @@ PAGE = '''<!doctype html>
         {{ logo|safe }} All Mountains
       </a>
       <div class="nav-links">
+        <a href="{{ url_for('mountain_search.search', favorites=1) }}" class="nav-link {{ 'active' if show_favs else '' }}">★ My Favorites ({{ favorites|length }})</a>
         <a href="{{ url_for('logout') }}" class="nav-link">🚪 Log Out</a>
       </div>
     </div>
@@ -834,9 +864,11 @@ PAGE = '''<!doctype html>
           value="{{ query }}"
         >
         <button type="submit" class="btn btn-primary">Search Resorts</button>
-        {% if query or difficulty or min_trails or max_price or park %}
+        {% if query or difficulty or min_trails or max_price or park or show_favs %}
           <a href="{{ url_for('mountain_search.search') }}" class="btn btn-clear">Clear</a>
         {% endif %}
+
+        {% if show_favs %}<input type="hidden" name="favorites" value="1">{% endif %}
 
         <!-- Filters -->
         <div class="filter-row">
@@ -887,6 +919,7 @@ PAGE = '''<!doctype html>
         <span>
           Showing <strong>{{ mountains|length }}</strong> mountain{{ 's' if mountains|length != 1 else '' }}
           {% if query %} matching "<strong>{{ query }}</strong>"{% endif %}
+          {% if show_favs %} in your favorites{% endif %}
         </span>
 
         {% if mountains %}
@@ -923,7 +956,17 @@ PAGE = '''<!doctype html>
                   {% endif %}
                 </div>
                 <div class="card-header">
-                  <h2>{{ mountain.name }}</h2>
+                  <div class="card-title">
+                    <h2>{{ mountain.name }}</h2>
+                    {% set is_fav = mountain.name in favorites %}
+                    <form method="post" action="{{ url_for('mountain_search.toggle_favorite') }}" class="fav-form">
+                      <input type="hidden" name="name" value="{{ mountain.name }}">
+                      <input type="hidden" name="next" value="{{ request.full_path }}">
+                      <button type="submit" class="fav-btn {{ 'on' if is_fav else '' }}"
+                              title="{{ 'Remove from favorites' if is_fav else 'Save to favorites' }}"
+                              aria-pressed="{{ 'true' if is_fav else 'false' }}">{{ '★' if is_fav else '☆' }}</button>
+                    </form>
+                  </div>
                   <div class="badge-row">
                     {% if mountain.location %}
                       <span class="location-badge">📍 {{ mountain.location }}</span>
@@ -1007,8 +1050,13 @@ PAGE = '''<!doctype html>
         </div>
       {% else %}
         <div class="empty-state">
+          {% if show_favs and not favorites %}
+          <h3>No favorites yet</h3>
+          <p>Tap the ☆ on any mountain to save it here.</p>
+          {% else %}
           <h3>No ski mountains found</h3>
           <p>We couldn't find any resorts matching your search. Try searching a broader location or clearing your filter.</p>
+          {% endif %}
         </div>
       {% endif %}
     {% endif %}
@@ -1303,6 +1351,35 @@ PAGE = '''<!doctype html>
         credit.rel = 'noopener noreferrer';
         credit.textContent = photo.link.includes('commons.') ? 'Photo: Wikimedia' : 'Photo: Wikipedia';
         box.appendChild(credit);
+      });
+    })();
+  </script>
+
+  <script>
+    // Favorites: save/unsave without reloading the page
+    (function () {
+      const countLink = document.querySelector('.nav-links .nav-link');
+      document.querySelectorAll('.fav-form').forEach(form => {
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = form.querySelector('.fav-btn');
+          try {
+            const res = await fetch(form.action, {
+              method: 'POST',
+              body: new FormData(form),
+              headers: { 'X-Requested-With': 'fetch' }
+            });
+            if (!res.ok) throw new Error('save failed');
+            const data = await res.json();
+            btn.classList.toggle('on', data.favorite);
+            btn.textContent = data.favorite ? '★' : '☆';
+            btn.title = data.favorite ? 'Remove from favorites' : 'Save to favorites';
+            btn.setAttribute('aria-pressed', data.favorite ? 'true' : 'false');
+            if (countLink) countLink.textContent = '★ My Favorites (' + data.count + ')';
+          } catch (err) {
+            form.submit();  // fall back to a normal page reload
+          }
+        });
       });
     })();
   </script>
@@ -1622,7 +1699,12 @@ def search():
         park = ''
     if difficulty not in LEVEL_THRESHOLDS:
         difficulty = ''
+    show_favs = request.args.get('favorites') == '1'
+    favorites = get_user_profile(session['user_id']).get('favorites', [])
     mountains = load_mountains()
+
+    if show_favs:
+        mountains = [m for m in mountains if m['name'] in favorites]
 
     if query:
         q_lower = query.casefold()
@@ -1654,6 +1736,7 @@ def search():
                                   levels=list(LEVEL_THRESHOLDS), difficulty=difficulty,
                                   min_trails=min_trails, max_price=max_price,
                                   park=park, park_filters=PARK_FILTERS,
+                                  favorites=favorites, show_favs=show_favs,
                                   logo=LOGO_SVG, favicon=LOGO_FAVICON)
 
 @mountain_search.get('/search/compare/')
@@ -1704,3 +1787,29 @@ def compare():
     ]
     return render_template_string(COMPARE_PAGE, mountains=mountains, rows=rows, best=best,
                                   best_labels=best_labels, logo=LOGO_SVG, favicon=LOGO_FAVICON)
+
+@mountain_search.post('/search/favorite/')
+def toggle_favorite():
+    """Save or unsave a mountain in the user's profile (uses Rachel's user_db)."""
+    if not session.get('user_id'):
+        return redirect(url_for('login'))
+    username = session['user_id']
+    name = request.form.get('name', '').strip()
+
+    profile = get_user_profile(username)
+    favorites = profile.get('favorites', [])
+    if name in favorites:
+        favorites.remove(name)
+    elif name:
+        favorites.append(name)
+    profile['favorites'] = favorites
+    update_user_profile(username, profile)
+
+    if request.headers.get('X-Requested-With') == 'fetch':
+        return {'favorite': name in favorites, 'count': len(favorites)}
+
+    # Only send people back to a page on our own site
+    next_url = request.form.get('next', '')
+    if not next_url.startswith('/') or next_url.startswith('//'):
+        next_url = url_for('mountain_search.search')
+    return redirect(next_url)
